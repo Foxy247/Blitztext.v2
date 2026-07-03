@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private let menuBarStatusController = MenuBarStatusController()
+    private let recordingOverlayController = RecordingOverlayController()
     let appState = AppState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -40,7 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.handleHotkeyEvent(event)
         }
         appState.onMenuBarStatusChange = { [weak self] status in
-            self?.menuBarStatusController.update(to: status)
+            guard let self else { return }
+            self.menuBarStatusController.update(to: status)
+            self.recordingOverlayController.update(status: status, appState: self.appState)
         }
         appState.hotkeyService.start()
 

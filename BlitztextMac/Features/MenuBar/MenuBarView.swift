@@ -106,7 +106,8 @@ struct MenuBarView: View {
                         type: type,
                         enabled: enabled,
                         customName: appState.displayName(for: type),
-                        subtitle: appState.workflowSubtitle(for: type)
+                        subtitle: appState.workflowSubtitle(for: type),
+                        shortcutLabel: appState.shortcutLabel(for: type)
                     ) {
                         appState.startWorkflow(type)
                     }

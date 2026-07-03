@@ -513,6 +513,8 @@ struct AccessSettingsView: View {
 struct CustomizeSettingsView: View {
     @Bindable var appState: AppState
     @State private var newTerm = ""
+    @State private var recordingShortcutType: WorkflowType?
+    @State private var shortcutErrorByType: [WorkflowType: String] = [:]
 
     private var installedLocalModels: [LocalTranscriptionModel] {
         LocalTranscriptionService.installedModels()
@@ -597,17 +599,9 @@ struct CustomizeSettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionLabel(text: "Tastenk\u{00FC}rzel")
 
-                VStack(spacing: 6) {
-                    ForEach(WorkflowType.mainMenuCases) { type in
-                        HStack {
-                            Text(type.hotkeyLabel)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 124, alignment: .leading)
-                            Text(appState.displayName(for: type))
-                                .font(.system(size: 11.5, weight: .medium))
-                            Spacer()
-                        }
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(WorkflowType.shortcutSettingsCases) { type in
+                        shortcutEditorRow(for: type)
                     }
                 }
 
@@ -784,6 +778,103 @@ struct CustomizeSettingsView: View {
         .padding(16)
     }
 
+    @ViewBuilder
+    private func shortcutEditorRow(for type: WorkflowType) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(appState.displayName(for: type))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+
+                Spacer()
+
+                Button {
+                    shortcutErrorByType[type] = nil
+                    appState.hotkeyService.beginShortcutCapture()
+                    recordingShortcutType = type
+                } label: {
+                    HotkeyBadge(
+                        label: recordingShortcutType == type ? "Taste dr\u{00FC}cken" : appState.shortcutLabel(for: type),
+                        enabled: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Tastenk\u{00FC}rzel f\u{00FC}r \(appState.displayName(for: type)) aufnehmen")
+
+                Button {
+                    shortcutErrorByType[type] = nil
+                    appState.hotkeyService.endShortcutCapture()
+                    appState.clearShortcut(for: type)
+                    recordingShortcutType = nil
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Tastenk\u{00FC}rzel entfernen")
+
+                Button {
+                    shortcutErrorByType[type] = nil
+                    appState.hotkeyService.endShortcutCapture()
+                    appState.resetShortcut(for: type)
+                    recordingShortcutType = nil
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Standard wiederherstellen")
+            }
+
+            if recordingShortcutType == type {
+                Text("N\u{00E4}chste Taste oder Kombination wird gespeichert.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                ShortcutCaptureView { shortcut in
+                    captureShortcut(shortcut, for: type)
+                }
+                .frame(width: 0, height: 0)
+            }
+
+            if let errorText = shortcutErrorByType[type] {
+                Text(errorText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onDisappear {
+            appState.hotkeyService.endShortcutCapture()
+        }
+    }
+
+    private func captureShortcut(_ shortcut: ShortcutDefinition, for type: WorkflowType) {
+        guard recordingShortcutType == type else { return }
+        defer {
+            appState.hotkeyService.endShortcutCapture()
+            recordingShortcutType = nil
+        }
+
+        if shortcut.isReserved {
+            shortcutErrorByType[type] = "Escape ist f\u{00FC}r Stoppen und Abbrechen reserviert."
+            return
+        }
+
+        if let conflict = appState.shortcutConflict(for: shortcut, excluding: type) {
+            shortcutErrorByType[type] = "Schon vergeben an \(appState.displayName(for: conflict))."
+            return
+        }
+
+        if appState.setShortcut(shortcut, for: type) {
+            shortcutErrorByType[type] = nil
+        }
+    }
+
     private func addTerm() {
         let trimmed = newTerm.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !appState.textImprovementSettings.customTerms.contains(trimmed) else { return }
@@ -791,6 +882,53 @@ struct CustomizeSettingsView: View {
             appState.textImprovementSettings.customTerms.append(trimmed)
         }
         newTerm = ""
+    }
+}
+
+private struct ShortcutCaptureView: NSViewRepresentable {
+    let onShortcut: (ShortcutDefinition) -> Void
+
+    func makeNSView(context: Context) -> ShortcutCaptureNSView {
+        let view = ShortcutCaptureNSView()
+        view.onShortcut = onShortcut
+        return view
+    }
+
+    func updateNSView(_ nsView: ShortcutCaptureNSView, context: Context) {
+        nsView.onShortcut = onShortcut
+        DispatchQueue.main.async {
+            nsView.window?.makeFirstResponder(nsView)
+        }
+    }
+}
+
+private final class ShortcutCaptureNSView: NSView {
+    var onShortcut: ((ShortcutDefinition) -> Void)?
+    private var pendingModifierCapture: DispatchWorkItem?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        pendingModifierCapture?.cancel()
+        onShortcut?(ShortcutDefinition.fromKeyEvent(event))
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        pendingModifierCapture?.cancel()
+
+        let shortcut = ShortcutDefinition.modifierOnly(from: event)
+        guard !shortcut.isEmpty else { return }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.onShortcut?(shortcut)
+        }
+        pendingModifierCapture = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
     }
 }
 

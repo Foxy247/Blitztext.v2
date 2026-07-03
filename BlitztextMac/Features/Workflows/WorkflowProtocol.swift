@@ -15,6 +15,10 @@ enum WorkflowType: String, CaseIterable, Identifiable, Codable {
         allCases.filter { $0 != .localTranscription }
     }
 
+    static var shortcutSettingsCases: [WorkflowType] {
+        allCases
+    }
+
     var displayName: String {
         switch self {
         case .transcription: return "Blitztext"
@@ -42,16 +46,6 @@ enum WorkflowType: String, CaseIterable, Identifiable, Codable {
         case .textImprover: return "Geschrieben sprechen."
         case .dampfAblassen: return "Frust rein. Entspannt raus."
         case .emojiText: return "Text rein. Emojis dazu."
-        }
-    }
-
-    var hotkeyLabel: String {
-        switch self {
-        case .transcription: return "fn + Shift"
-        case .localTranscription: return "fn + Shift + Ctrl"
-        case .textImprover: return "fn + Control"
-        case .dampfAblassen: return "fn + Option"
-        case .emojiText: return "fn + Cmd"
         }
     }
 
@@ -106,6 +100,7 @@ protocol Workflow: AnyObject, Observable {
     var type: WorkflowType { get }
     var phase: WorkflowPhase { get set }
     var isRecording: Bool { get }
+    var audioLevel: Float { get }
     var onOutput: WorkflowOutputHandler? { get set }
     var onPhaseChange: WorkflowPhaseChangeHandler? { get set }
 
@@ -118,6 +113,7 @@ protocol Workflow: AnyObject, Observable {
 
 struct AppSettings: Codable {
     var hotkeyMode: HotkeyMode = .hold
+    var shortcuts: [WorkflowType: ShortcutDefinition] = ShortcutDefinition.defaultsByWorkflow()
     var hasSeenOnboarding: Bool = false
     var secureLocalModeEnabled: Bool = false
     var selectedLocalTranscriptionModelName: String = LocalTranscriptionService.recommendedFastModelName
@@ -125,12 +121,14 @@ struct AppSettings: Codable {
 
     init(
         hotkeyMode: HotkeyMode = .hold,
+        shortcuts: [WorkflowType: ShortcutDefinition] = ShortcutDefinition.defaultsByWorkflow(),
         hasSeenOnboarding: Bool = false,
         secureLocalModeEnabled: Bool = false,
         selectedLocalTranscriptionModelName: String = LocalTranscriptionService.recommendedFastModelName,
         hasAutoSelectedFastLocalModel: Bool = false
     ) {
         self.hotkeyMode = hotkeyMode
+        self.shortcuts = ShortcutDefinition.normalizedShortcuts(shortcuts)
         self.hasSeenOnboarding = hasSeenOnboarding
         self.secureLocalModeEnabled = secureLocalModeEnabled
         self.selectedLocalTranscriptionModelName = selectedLocalTranscriptionModelName
@@ -139,6 +137,7 @@ struct AppSettings: Codable {
 
     enum CodingKeys: String, CodingKey {
         case hotkeyMode
+        case shortcuts
         case hasSeenOnboarding
         case secureLocalModeEnabled
         case selectedLocalTranscriptionModelName
@@ -148,6 +147,9 @@ struct AppSettings: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hotkeyMode = try container.decodeIfPresent(HotkeyMode.self, forKey: .hotkeyMode) ?? .hold
+        shortcuts = ShortcutDefinition.normalizedShortcuts(
+            try container.decodeIfPresent([WorkflowType: ShortcutDefinition].self, forKey: .shortcuts) ?? [:]
+        )
         hasSeenOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) ?? false
         secureLocalModeEnabled = try container.decodeIfPresent(Bool.self, forKey: .secureLocalModeEnabled) ?? false
         selectedLocalTranscriptionModelName = try container.decodeIfPresent(

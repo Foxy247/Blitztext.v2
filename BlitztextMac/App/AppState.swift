@@ -38,6 +38,7 @@ final class AppState {
     // Persisted settings
     var appSettings: AppSettings {
         didSet {
+            hotkeyService.updateShortcuts(ShortcutDefinition.normalizedShortcuts(appSettings.shortcuts))
             saveSettings()
             prewarmLocalTranscriptionIfNeeded()
         }
@@ -76,6 +77,7 @@ final class AppState {
         self.textImprovementSettings = Self.loadTextImprovementSettings()
         self.dampfAblassenSettings = Self.loadDampfAblassenSettings()
         self.emojiTextSettings = Self.loadEmojiTextSettings()
+        hotkeyService.updateShortcuts(appSettings.shortcuts)
         refreshAccessibilityPermission()
         autoSelectFastLocalModelIfNeeded()
         prewarmLocalTranscriptionIfNeeded()
@@ -97,6 +99,47 @@ final class AppState {
         default:
             return type.displayName
         }
+    }
+
+    func shortcut(for type: WorkflowType) -> ShortcutDefinition {
+        appSettings.shortcuts[type] ?? ShortcutDefinition.defaultsByWorkflow()[type] ?? ShortcutDefinition()
+    }
+
+    func shortcutLabel(for type: WorkflowType) -> String {
+        shortcut(for: type).displayLabel
+    }
+
+    func shortcutConflict(for shortcut: ShortcutDefinition, excluding type: WorkflowType) -> WorkflowType? {
+        guard !shortcut.isEmpty else { return nil }
+
+        return ShortcutDefinition.normalizedShortcuts(appSettings.shortcuts).first { candidateType, candidateShortcut in
+            candidateType != type && candidateShortcut.normalizedIdentifier == shortcut.normalizedIdentifier
+        }?.key
+    }
+
+    func setShortcut(_ shortcut: ShortcutDefinition, for type: WorkflowType) -> Bool {
+        guard !shortcut.isReserved,
+              shortcutConflict(for: shortcut, excluding: type) == nil else {
+            return false
+        }
+
+        var updatedSettings = appSettings
+        updatedSettings.shortcuts[type] = shortcut
+        appSettings = updatedSettings
+        return true
+    }
+
+    func clearShortcut(for type: WorkflowType) {
+        var updatedSettings = appSettings
+        updatedSettings.shortcuts[type] = ShortcutDefinition()
+        appSettings = updatedSettings
+    }
+
+    func resetShortcut(for type: WorkflowType) {
+        guard let defaultShortcut = ShortcutDefinition.defaultsByWorkflow()[type] else { return }
+        var updatedSettings = appSettings
+        updatedSettings.shortcuts[type] = defaultShortcut
+        appSettings = updatedSettings
     }
 
     func workflowSubtitle(for type: WorkflowType) -> String {
@@ -538,7 +581,9 @@ final class AppState {
         target: PasteTarget?,
         attemptsRemaining: Int
     ) {
-        let frontmostPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontmostApplication = NSWorkspace.shared.frontmostApplication
+        let frontmostPid = frontmostApplication?.processIdentifier
+        let ownPid = NSRunningApplication.current.processIdentifier
 
         if let target {
             if frontmostPid == target.processIdentifier {
@@ -547,6 +592,10 @@ final class AppState {
             }
 
             target.application.activate(options: [])
+        } else if let frontmostApplication,
+                  frontmostApplication.processIdentifier != ownPid {
+            performPaste()
+            return
         } else {
             return
         }
